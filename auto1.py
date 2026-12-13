@@ -297,9 +297,10 @@ def build_repo_dir(module_num: int, module_title: str, problem_url: str) -> str:
 def fetch_github_variants(repo_dir: str) -> list[tuple[str, str]]:
     found = []
     headers = {"User-Agent": "Mozilla/5.0"}
+    scheme = "https" + "://"
 
     # 1. List folder contents via GitHub Contents API (supports any .py filename)
-    api_url = f"[https://api.github.com/repos/](https://api.github.com/repos/){GITHUB_REPO}/contents/{urllib.parse.quote(repo_dir)}?ref={GITHUB_BRANCH}"
+    api_url = f"{scheme}api.github.com/repos/{GITHUB_REPO}/contents/{urllib.parse.quote(repo_dir)}?ref={GITHUB_BRANCH}"
     try:
         req = urllib.request.Request(api_url, headers=headers)
         with urllib.request.urlopen(req, timeout=10) as resp:
@@ -328,10 +329,10 @@ def fetch_github_variants(repo_dir: str) -> list[tuple[str, str]]:
     except Exception as e:
         log("ARCHIVE", f"GitHub API check error ({e}), trying direct raw URLs...")
 
-    # 2. Fallback: direct raw URLs for sol_1.py .. sol_3.py (works even if GitHub API is rate-limited)
+    # 2. Fallback: direct raw URLs for sol_1.py .. sol_3.py
     for idx in range(1, MAX_GITHUB_VARIANTS + 1):
         fname = f"sol_{idx}.py"
-        raw_url = f"[https://raw.githubusercontent.com/](https://raw.githubusercontent.com/){GITHUB_REPO}/{GITHUB_BRANCH}/{repo_dir}/{fname}"
+        raw_url = f"{scheme}raw.githubusercontent.com/{GITHUB_REPO}/{GITHUB_BRANCH}/{repo_dir}/{fname}"
         try:
             req = urllib.request.Request(raw_url, headers=headers)
             with urllib.request.urlopen(req, timeout=10) as resp:
