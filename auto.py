@@ -1,10 +1,12 @@
 import ast
 import getpass
+import json
 import os
 import re
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeoutError
@@ -279,7 +281,7 @@ Fix the exact root cause below:
 
 
 # ==========================================
-# PUBLIC GITHUB RAW FETCH (sol_1.py .. sol_3.py)
+# PUBLIC GITHUB ARCHIVE FETCH (GITHUB FIRST)
 # ==========================================
 def sanitize_segment(text: str) -> str:
     clean = re.sub(r"[^A-Za-z0-9]+", "_", (text or "").strip()).strip("_")
@@ -294,19 +296,58 @@ def build_repo_dir(module_num: int, module_title: str, problem_url: str) -> str:
 
 def fetch_github_variants(repo_dir: str) -> list[tuple[str, str]]:
     found = []
+    headers = {"User-Agent": "Mozilla/5.0"}
+    scheme = "https" + "://"
+
+    # 1. List folder contents via GitHub Contents API (supports any .py filename)
+    api_url = f"{scheme}api.github.com/repos/{GITHUB_REPO}/contents/{urllib.parse.quote(repo_dir)}?ref={GITHUB_BRANCH}"
+    try:
+        req = urllib.request.Request(api_url, headers=headers)
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            if resp.status == 200:
+                items = json.loads(resp.read().decode("utf-8"))
+                py_files = sorted(
+                    [it for it in items if isinstance(it, dict) and it.get("name", "").endswith(".py")],
+                    key=lambda x: x["name"],
+                )
+                for it in py_files[:MAX_GITHUB_VARIANTS]:
+                    dl_url = it.get("download_url")
+                    if not dl_url:
+                        continue
+                    with urllib.request.urlopen(urllib.request.Request(dl_url, headers=headers), timeout=10) as fresp:
+                        code = fresp.read().decode("utf-8").strip()
+                        if code:
+                            found.append((it["name"], code))
+                if found:
+                    log("ARCHIVE", f"Found {len(found)} file(s) in {repo_dir}")
+                    return found
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            log("ARCHIVE", f"No GitHub folder for {repo_dir} (404), falling back...")
+            return []
+        log("ARCHIVE", f"GitHub API HTTP {e.code} on {repo_dir}, trying direct raw URLs...")
+    except Exception as e:
+        log("ARCHIVE", f"GitHub API check error ({e}), trying direct raw URLs...")
+
+    # 2. Fallback: direct raw URLs for sol_1.py .. sol_3.py
     for idx in range(1, MAX_GITHUB_VARIANTS + 1):
         fname = f"sol_{idx}.py"
-        raw_url = f"[https://raw.githubusercontent.com/](https://raw.githubusercontent.com/){GITHUB_REPO}/{GITHUB_BRANCH}/{repo_dir}/{fname}"
+        raw_url = f"{scheme}raw.githubusercontent.com/{GITHUB_REPO}/{GITHUB_BRANCH}/{repo_dir}/{fname}"
         try:
-            with urllib.request.urlopen(raw_url, timeout=10) as resp:
+            req = urllib.request.Request(raw_url, headers=headers)
+            with urllib.request.urlopen(req, timeout=10) as resp:
                 if resp.status == 200:
                     code = resp.read().decode("utf-8").strip()
                     if code:
                         found.append((fname, code))
         except urllib.error.HTTPError:
             continue
-        except Exception:
+        except Exception as e:
+            log("ARCHIVE", f"Raw fetch error for {fname}: {e}")
             break
+
+    if not found:
+        log("ARCHIVE", f"No solutions found in {repo_dir}, falling back...")
     return found
 
 
@@ -635,7 +676,7 @@ def solve_item(page, module_num: int, module_title: str, item: dict) -> bool:
     repo_dir = build_repo_dir(module_num, module_title, item["url"])
     starter_code = wait_for_starter_code(page)
 
-    # 1. PRIORITY 1: PUBLIC GITHUB ARCHIVE (sol_1.py .. sol_3.py)
+    # 1. PRIORITY 1: PUBLIC GITHUB ARCHIVE (checked first before Submissions & Gemini)
     gh_variants = fetch_github_variants(repo_dir)
     for fname, code in gh_variants:
         log("ARCHIVE", f"Trying {repo_dir}/{fname}...")
